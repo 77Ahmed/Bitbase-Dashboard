@@ -1067,6 +1067,10 @@ function submit(w, fieldId){ w.document.getElementById(fieldId).closest('form').
     w.state.ui.params.lgTab = 'payouts'; w.render(); await wait(50);
     if(!html(w).includes('Rs 4,897.50') || !html(w).includes('$17.25')) throw new Error('Payouts tab should show the split in Rs and $');
     if(!html(w).includes('Payout of ') || !html(w).includes('+ New payout day')) throw new Error('Payouts tab should show one payout day at a time');
+    if(!html(w).includes('@lisanovak')) throw new Error("payouts should show the member's X username");
+    // Search by @X username: only that member's payouts, from every payout day.
+    w.state.ui.params.lgQ = '@lisanov'; const found = w.lgPayoutsList(); w.state.ui.params.lgQ = '';
+    if(!found.includes('Lisa Novak') || found.includes('Tanvir') || !found.includes('1 payout match')) throw new Error('payout search wrong: ' + found.slice(0, 200));
     const sum = w.lgReportHtml('summary', {});
     if(!sum.includes('Members who got a payout (3)')) throw new Error('summary should list the 3 members who got a payout');
     // The payout-day report: its members, the expense taken from Community Funds, and the pools after.

@@ -33,6 +33,27 @@ function lgMember(id){ return ((lg.data && lg.data.members) || []).find(m => m.i
 function lgMemberName(p){ const m = lgMember(p.memberId); return m ? m.name : (p.memberName || '(removed member)'); }
 // The Ledger only offers monetized members (anyone with an older payout still shows in history/reports).
 function lgMonetized(){ return ((lg.data && lg.data.members) || []).filter(m => m.monetized); }
+// A member's X username ("@enzramiller"), shown under (or beside) their name everywhere.
+function lgHandle(id){ const m = lgMember(id); return m && m.xUsername ? '@' + m.xUsername : ''; }
+function lgWho(memberId, name, inline){
+  const h = lgHandle(memberId);
+  return `<b>${escapeHtml(name)}</b>${h ? `<span class="lg-at${inline ? ' in' : ''}">${escapeHtml(h)}</span>` : ''}`;
+}
+function lgWhoP(p, inline){ return lgWho(p.memberId, lgMemberName(p), inline); }
+
+/* ---------------- search (Board, Payouts, Members, Expenses) ---------------- */
+// Typing only redraws the list under the box (#lgList), so the box keeps focus.
+const LG_SEARCH_TABS = { board: 'Search movements, name or @X…', payouts: 'Search name or @X username…', members: 'Search name or @X username…', expenses: 'Search expenses…' };
+function lgQ(){ return String(state.ui.params.lgQ || '').trim().toLowerCase().replace(/^@/, ''); }
+function lgHit(q, ...vals){ return !q || vals.some(v => String(v || '').toLowerCase().includes(q)); }
+function lgMemberHit(m, q){ return lgHit(q, m.name, m.xUsername, m.username); }
+function lgPayoutHit(p, q){ const m = lgMember(p.memberId) || {}; return lgHit(q, lgMemberName(p), m.xUsername, m.username, p.note); }
+function lgNoHits(){ return `<div class="empty">Nothing matches “${escapeHtml(state.ui.params.lgQ || '')}”.</div>`; }
+function lgRefreshList(){
+  const el = document.getElementById('lgList');
+  const fn = { board: lgBoardList, payouts: lgPayoutsList, members: lgMembersList, expenses: lgExpensesList }[state.ui.params.lgTab || 'board'];
+  if(el && fn) el.innerHTML = fn(); else render();
+}
 
 /* ---------------- the calculations (same rules as the server) ---------------- */
 function lgSplit(receivedPkr, rate){
@@ -62,7 +83,8 @@ function lgEntries(){
   const d = lg.data, out = [];
   d.payouts.filter(p => p.status === 'received').forEach(p => {
     const s = lgPayoutSplit(p);
-    Object.keys(s).forEach(pool => { if(s[pool]) out.push({ date: p.receivedDate || p.date, pool, amount: s[pool], kind: 'payout', text: `${lgMemberName(p)} · ${lgUsd(p.usd)} payout · ${p.rate}%` }); });
+    Object.keys(s).forEach(pool => { if(s[pool]) out.push({ date: p.receivedDate || p.date, pool, amount: s[pool], kind: 'payout', text: `${lgMemberName(p)} · ${lgUsd(p.usd)} payout · ${p.rate}%`,
+      memberId: p.memberId, name: lgMemberName(p), rest: `${lgUsd(p.usd)} payout · ${p.rate}%` }); });
   });
   d.moves.forEach(m => {
     if(m.type === 'add') out.push({ date: m.date, pool: m.to, amount: m.pkr, kind: 'add', text: m.note || 'Added', moveId: m.id });
@@ -142,7 +164,9 @@ function renderLedgerPage(u){
       <div class="toolbar"><button class="btn btn-outline btn-sm" style="width:auto;" onclick="lgLock()">🔒 Lock</button></div>
     </div>
     <div class="toolbar" style="margin-bottom:16px;">
-      ${LG_TABS.map(([k, l]) => `<button class="btn ${tab === k ? 'btn-primary' : 'btn-outline'} btn-sm" style="width:auto;" onclick="state.ui.params.lgTab='${k}'; render();">${l}</button>`).join('')}
+      ${LG_TABS.map(([k, l]) => `<button class="btn ${tab === k ? 'btn-primary' : 'btn-outline'} btn-sm" style="width:auto;" onclick="state.ui.params.lgTab='${k}'; state.ui.params.lgQ=''; render();">${l}</button>`).join('')}
+      ${LG_SEARCH_TABS[tab] ? `<div class="search-box lg-search"><span class="ic">🔍</span><input id="lgQ" type="search" autocomplete="off" value="${escapeHtml(state.ui.params.lgQ || '')}"
+        placeholder="${LG_SEARCH_TABS[tab]}" oninput="state.ui.params.lgQ=this.value; lgRefreshList();"></div>` : ''}
     </div>
     ${body()}`;
 }
@@ -201,7 +225,6 @@ async function lgSetPassword(e, mode){
 /* ---------------- Board ---------------- */
 function lgBoard(){
   const b = lgBalances(), t = lgTotals();
-  const entries = lgEntries().slice().reverse().slice(0, 40);
   const cleared = lg.data.moves.filter(lgIsClear).sort((x, y) => x.date < y.date ? -1 : 1), last = cleared[cleared.length - 1];
   return `
     <div class="toolbar" style="margin-bottom:14px;">
@@ -213,7 +236,7 @@ function lgBoard(){
     <div class="grid-stats">
       <div class="stat-card"><div class="label">Total balance</div><div class="value blue">${lgPkr(b.gateway + b.account + b.community)}</div></div>
       ${Object.keys(LG_POOLS).map(k => `<div class="stat-card"><div class="label">${LG_POOLS[k]}</div><div class="value blue">${lgPkr(b[k])}</div>
-        ${k === 'gateway' ? `${last ? `<div class="muted" style="font-size:12px;">Last cleared ${lgDate(last.date)} · ${lgPkr(last.pkr)}</div>` : ''}
+        ${k === 'gateway' ? `${last ? `<div class="muted" style="font-size:12px;">Last cleared <span style="white-space:nowrap;">${lgPkr(last.pkr)}</span> on <span style="white-space:nowrap;">${lgDate(last.date)}</span></div>` : ''}
           ${b.gateway > 0 ? `<button class="btn btn-outline btn-sm" style="width:auto;margin-top:8px;" onclick="lgOpenClear()" title="You sent the Payment Gateway money to the payment gateway">✔ Clear (sent)</button>` : ''}` : ''}</div>`).join('')}
     </div>
     <div class="grid-stats">
@@ -222,12 +245,19 @@ function lgBoard(){
       <div class="stat-card"><div class="label">Waiting</div><div class="value">${t.pending}</div><div class="muted" style="font-size:12px;">${lgUsd(t.pendingUsd)} not received yet</div></div>
       <div class="stat-card"><div class="label">Expenses</div><div class="value">${lgPkr(t.expensesPkr)}</div><div class="muted" style="font-size:12px;">${t.expenses} expense${t.expenses === 1 ? '' : 's'}</div></div>
     </div>
-    <div class="card"><h3>Latest money movements</h3>
+    <div id="lgList">${lgBoardList()}</div>`;
+}
+// The money movements (newest first): the latest 40, or everything that matches the search.
+function lgBoardList(){
+  const q = lgQ(), all = lgEntries().slice().reverse();
+  const entries = q ? all.filter(e => lgHit(q, e.text, e.memberId && lgHandle(e.memberId), LG_POOLS[e.pool], e.kind)).slice(0, 200) : all.slice(0, 40);
+  return `<div class="card"><h3>${q ? `Money movements matching “${escapeHtml(state.ui.params.lgQ)}” (${entries.length})` : 'Latest money movements'}</h3>
       ${entries.length ? `<div class="scrollx"><table class="to-cards"><thead><tr><th>Date</th><th>What</th><th>Pool</th><th>Amount</th><th></th></tr></thead><tbody>
-        ${entries.map(e => `<tr><td data-label="Date">${lgDate(e.date)}</td><td data-label="What">${lgKindPill(e)} ${escapeHtml(e.text)}</td><td data-label="Pool">${LG_POOLS[e.pool]}</td>
+        ${entries.map(e => `<tr><td data-label="Date">${lgDate(e.date)}</td>
+          <td data-label="What">${lgKindPill(e)} ${e.memberId ? `${lgWho(e.memberId, e.name, true)} <span class="muted">· ${escapeHtml(e.rest)}</span>` : escapeHtml(e.text)}</td><td data-label="Pool">${LG_POOLS[e.pool]}</td>
           <td data-label="Amount" style="font-weight:700;color:${e.amount < 0 ? 'var(--danger)' : 'var(--success)'}">${e.amount < 0 ? '−' : '+'}${lgPkr(Math.abs(e.amount))}</td>
           <td data-label="">${e.moveId ? `<button class="btn btn-outline btn-sm" onclick="lgOpenMove(null,'${e.moveId}')">Edit</button>` : e.expenseId ? `<button class="btn btn-outline btn-sm" onclick="lgOpenExpense('${e.expenseId}')">Edit</button>` : ''}</td></tr>`).join('')}
-      </tbody></table></div>` : `<div class="empty">Nothing yet. Add a payout in the Payouts tab.</div>`}
+      </tbody></table></div>` : q ? lgNoHits() : `<div class="empty">Nothing yet. Add a payout in the Payouts tab.</div>`}
     </div>`;
 }
 function lgKindPill(e){
@@ -297,19 +327,33 @@ function lgSelDay(){
   const all = lgAllDays().map(d => d.day), want = state.ui.params.lgDay;
   return want && all.includes(want) ? want : (all[0] || null);
 }
-function lgPickDay(day){ state.ui.params.lgDay = day; render(); }
+function lgPickDay(day){ state.ui.params.lgDay = day; state.ui.params.lgQ = ''; render(); }
 function lgPayouts(){
-  const f = state.ui.params.lgFilter || 'all';
-  const all = lgAllDays(), sel = lgSelDay(), d = all.find(x => x.day === sel);
+  const all = lgAllDays(), sel = lgSelDay();
   const chip = x => `<button class="lg-day ${x.day === sel ? 'on' : ''}" onclick="lgPickDay('${x.day}')"><b>${lgDate(x.day)}</b>
       <span>${x.t.n} member${x.t.n === 1 ? '' : 's'} · ${lgUsd(x.t.usd)}${x.t.waiting ? ` · <span class="wait">${x.t.waiting} waiting</span>` : ''}</span></button>`;
   const older = all.slice(LG_DAY_CHIPS);
-  const days = `<div class="lg-days">${all.slice(0, LG_DAY_CHIPS).map(chip).join('')}
+  return `<div class="lg-days">${all.slice(0, LG_DAY_CHIPS).map(chip).join('')}
       ${older.length ? `<select class="select-sm" onchange="if(this.value) lgPickDay(this.value)"><option value="">Older payouts…</option>${older.map(x => `<option value="${x.day}" ${x.day === sel ? 'selected' : ''}>${lgDate(x.day)} · ${x.t.n} member${x.t.n === 1 ? '' : 's'} · ${lgUsd(x.t.usd)}</option>`).join('')}</select>` : ''}
-      <button class="btn btn-primary btn-sm" style="width:auto;" onclick="lgOpenNewDay()">+ New payout day</button></div>`;
-  if(!d) return days + `<div class="card"><div class="empty">No payouts yet. Press <b>+ New payout day</b>, pick the day X paid (e.g. 6 Nov), then add each member's payout to it.</div></div>`;
+      <button class="btn btn-primary btn-sm" style="width:auto;" onclick="lgOpenNewDay()">+ New payout day</button></div>
+    <div id="lgList">${lgPayoutsList()}</div>`;
+}
+// The picked payout day's records, or (while searching) every matching payout from all days.
+function lgPayoutsList(){
+  const q = lgQ();
+  if(q){
+    const hits = lg.data.payouts.filter(p => lgPayoutHit(p, q)).sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : lgMemberName(a).localeCompare(lgMemberName(b)));
+    const t = lgSum(hits);
+    return `<div class="card">
+      <div class="lg-dayhead"><div><h3 style="margin:0;">🔍 ${hits.length} payout${hits.length === 1 ? '' : 's'} match “${escapeHtml(state.ui.params.lgQ)}”</h3>
+        ${hits.length ? `<div class="muted" style="font-size:12.5px;">From all payout days · ${lgUsd(t.usd)} X payouts · ${lgPkr(t.pkr)} received${t.waiting ? ` · ${t.waiting} waiting` : ''}</div>` : ''}</div></div>
+      ${hits.length ? lgPayoutTable(hits, true) : lgNoHits()}</div>`;
+  }
+  const f = state.ui.params.lgFilter || 'all';
+  const d = lgAllDays().find(x => x.day === lgSelDay());
+  if(!d) return `<div class="card"><div class="empty">No payouts yet. Press <b>+ New payout day</b>, pick the day X paid (e.g. 6 Nov), then add each member's payout to it.</div></div>`;
   const rows = f === 'all' ? d.list : d.list.filter(p => p.status === f);
-  return days + `<div class="card">
+  return `<div class="card">
     <div class="lg-dayhead"><div><h3 style="margin:0;">💵 Payout of ${lgDate(d.day)}</h3>
       <div class="muted" style="font-size:12.5px;">${d.t.n} member${d.t.n === 1 ? '' : 's'} · ${lgUsd(d.t.usd)} X payouts · ${lgPkr(d.t.pkr)} received${d.t.waiting ? ` · ${d.t.waiting} waiting` : ''}</div></div>
       <div class="toolbar">
@@ -317,9 +361,15 @@ function lgPayouts(){
           ${[['all', 'All'], ['pending', 'Waiting'], ['received', 'Received']].map(([k, l]) => `<option value="${k}" ${f === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
         <button class="btn btn-primary btn-sm" style="width:auto;" onclick="lgOpenPayout(null,'${d.day}')">+ Add member payout</button>
         ${d.list.length ? `<button class="btn btn-outline btn-sm" style="width:auto;" onclick="lgPrint('payday',{day:'${d.day}'})">📄 PDF report</button>` : ''}</div></div>
-    ${rows.length ? `<div class="scrollx"><table class="to-cards"><thead><tr><th>Member</th><th>X payout</th><th>Status</th><th>Rate</th><th>Received</th><th>→ Gateway</th><th>→ Community</th><th></th></tr></thead><tbody>
+    ${rows.length ? lgPayoutTable(rows, false) : `<div class="empty">${d.list.length ? 'Nothing here with this filter.' : 'No members in this payout yet. Press <b>+ Add member payout</b>.'}</div>`}
+  </div>`;
+}
+// Payout rows; withDay adds the payout day column (search results span several days).
+function lgPayoutTable(rows, withDay){
+  return `<div class="scrollx"><table class="to-cards"><thead><tr>${withDay ? '<th>Payout day</th>' : ''}<th>Member</th><th>X payout</th><th>Status</th><th>Rate</th><th>Received</th><th>→ Gateway</th><th>→ Community</th><th></th></tr></thead><tbody>
     ${rows.map(p => { const s = lgPayoutSplit(p), su = lgSplitUsd(p.usd, p.rate); const rec = p.status === 'received'; return `<tr>
-      <td data-label="Member"><b>${escapeHtml(lgMemberName(p))}</b>${p.note ? `<div class="muted" style="font-size:11.5px;">${escapeHtml(p.note)}</div>` : ''}</td>
+      ${withDay ? `<td data-label="Payout day"><a class="lg-daylink" onclick="lgPickDay('${p.date}')">${lgDate(p.date)}</a></td>` : ''}
+      <td data-label="Member">${lgWhoP(p)}${p.note ? `<div class="muted" style="font-size:11.5px;">${escapeHtml(p.note)}</div>` : ''}</td>
       <td data-label="X payout">${lgUsd(p.usd)}</td>
       <td data-label="Status">${rec ? `<span class="lg-pill in">✔ Received</span><div class="muted" style="font-size:11.5px;">${lgDate(p.receivedDate)}</div>` : '<span class="lg-pill wait">⏳ Waiting</span>'}</td>
       <td data-label="Rate">${rec ? `${p.rate}% <span class="muted">(${lgUsd(p.usd * p.rate / 100)})</span>` : '—'}</td>
@@ -329,8 +379,7 @@ function lgPayouts(){
       <td data-label="">${rec ? '' : `<button class="btn btn-primary btn-sm" style="width:auto;" onclick="lgOpenReceive('${p.id}')">↓ Mark received</button>`}
         <button class="btn btn-outline btn-sm" onclick="${rec ? `lgOpenReceive('${p.id}')` : `lgOpenPayout('${p.id}')`}">Edit</button></td>
     </tr>`; }).join('')}
-    </tbody></table></div>` : `<div class="empty">${d.list.length ? 'Nothing here with this filter.' : 'No members in this payout yet. Press <b>+ Add member payout</b>.'}</div>`}
-  </div>`;
+    </tbody></table></div>`;
 }
 // Start the next payout day (X pays every 2 weeks, so 14 days after the last one is filled in).
 function lgOpenNewDay(){
@@ -364,7 +413,7 @@ function lgOpenPayout(id, day){
   }
   openModal(`<div class="modal"><h2>${p ? 'Edit payout' : `Add to the payout of ${lgDate(day)}`}</h2>
     <form onsubmit="return lgSavePayout(event,${p ? `'${id}'` : 'null'},'${day}')">
-      ${p ? `<div class="field"><label>Member</label><div><b>${escapeHtml(lgMemberName(p))}</b></div></div>`
+      ${p ? `<div class="field"><label>Member</label><div>${lgWhoP(p, true)}</div></div>`
           : `<div class="field"><label>Member</label><select id="lgPMember">${members.map(m => `<option value="${m.id}">${escapeHtml(m.name)}${m.xUsername ? ' (@' + escapeHtml(m.xUsername) + ')' : ''}</option>`).join('')}</select>
              <div class="muted" style="font-size:11.5px;margin-top:4px;">${members.length} monetized member${members.length === 1 ? '' : 's'} not in this payout yet.</div></div>`}
       <div class="field-row">
@@ -399,6 +448,7 @@ function lgOpenReceive(id){
   const m = lgMember(p.memberId) || {};
   const rate = p.rate || m.rate || 20;
   openModal(`<div class="modal"><h2>↓ Received · ${escapeHtml(lgMemberName(p))} · ${lgUsd(p.usd)}</h2>
+    ${lgHandle(p.memberId) ? `<div class="muted" style="margin:-6px 0 12px;font-size:13px;">${escapeHtml(lgHandle(p.memberId))} · payout of ${lgDate(p.date)}</div>` : ''}
     <form onsubmit="return lgSaveReceive(event,'${id}')">
       <div class="field-row">
         <div class="field"><label>Received (Rs)</label><input id="lgRPkr" type="number" step="0.01" min="0.01" required value="${p.receivedPkr || ''}" oninput="lgReceivePreview('${id}',true)" placeholder="e.g. 6530"></div>
@@ -437,16 +487,20 @@ function lgSaveReceive(e, id){
 
 /* ---------------- Members (from the site's member list) ---------------- */
 function lgMembers(){
-  const rows = lgMonetized();
+  return `<div class="muted" style="font-size:12.5px;margin-bottom:12px;">Only <b>monetized</b> members are shown: tick "Monetized" on the site's Members page to add someone. "Usually gives" is picked when you mark their payout received (and it's remembered from the last payout); change it here any time.</div>
+    <div id="lgList">${lgMembersList()}</div>`;
+}
+function lgMembersList(){
+  const q = lgQ(), all = lgMonetized(), rows = all.filter(m => lgMemberHit(m, q));
   return `<div class="card">
-      <div class="muted" style="font-size:12.5px;margin-bottom:12px;">Only <b>monetized</b> members are shown: tick "Monetized" on the site's Members page to add someone. "Usually gives" is picked when you mark their payout received (and it's remembered from the last payout); change it here any time.</div>
+      ${q && rows.length ? `<div class="muted" style="font-size:12.5px;margin-bottom:8px;">${rows.length} of ${all.length} members</div>` : ''}
       ${rows.length ? `<div class="scrollx"><table class="to-cards"><thead><tr><th>Member</th><th>Usually gives</th><th>Payouts</th><th>X payouts</th><th>Received</th></tr></thead><tbody>
       ${rows.map(m => { const ps = lg.data.payouts.filter(p => p.memberId === m.id);
-        return `<tr><td data-label="Member"><b>${escapeHtml(m.name)}</b> <span class="muted">${m.xUsername ? '@' + escapeHtml(m.xUsername) : ''}</span>${m.status !== 'active' ? ' <span class="badge inactive">inactive</span>' : ''}</td>
+        return `<tr><td data-label="Member">${lgWho(m.id, m.name)}${m.status !== 'active' ? ' <span class="badge inactive">inactive</span>' : ''}</td>
           <td data-label="Usually gives"><select class="select-sm" onchange="lgSend('PUT','/ledger/settings',{memberRates:{'${m.id}':this.value}}, 'Saved.')">${Object.keys(LG_RATES).sort((a, b) => b - a).map(r => `<option value="${r}" ${Number(m.rate) === Number(r) ? 'selected' : ''}>${r}%</option>`).join('')}</select></td>
           <td data-label="Payouts">${ps.length}</td><td data-label="X payouts">${lgUsd(ps.reduce((s, p) => s + p.usd, 0))}</td>
           <td data-label="Received">${lgPkr(ps.filter(p => p.status === 'received').reduce((s, p) => s + p.receivedPkr, 0))}</td></tr>`; }).join('')}
-      </tbody></table></div>` : `<div class="empty">No monetized members yet.</div>`}
+      </tbody></table></div>` : q ? lgNoHits() : `<div class="empty">No monetized members yet.</div>`}
     </div>`;
 }
 
@@ -456,11 +510,17 @@ function lgExpenses(){
   return `<div class="toolbar" style="margin-bottom:14px;"><button class="btn btn-primary btn-sm" style="width:auto;" onclick="lgOpenExpense()">+ Add expense</button></div>
     <div class="muted" style="font-size:12.5px;margin-bottom:12px;">An expense is taken out of <b>Community Funds</b> (or the Payment Gateway if you pick it) straight away, and shows in that payout's PDF report and in the full summary.</div>
     <div class="grid-stats"><div class="stat-card"><div class="label">Total expenses</div><div class="value blue">${lgPkr(rows.reduce((s, e) => s + e.pkr, 0))}</div><div class="muted" style="font-size:12px;">${rows.length} expense${rows.length === 1 ? '' : 's'}</div></div></div>
-    <div class="card">${rows.length ? `<div class="scrollx"><table class="to-cards"><thead><tr><th>Date</th><th>Category</th><th>Taken from</th><th>Note</th><th>Amount</th><th></th></tr></thead><tbody>
+    <div id="lgList">${lgExpensesList()}</div>`;
+}
+function lgExpensesList(){
+  const q = lgQ(), all = lg.data.expenses.slice().sort((a, b) => a.date < b.date ? 1 : -1);
+  const rows = all.filter(e => lgHit(q, e.category, e.note, LG_POOLS[e.pool], lgDate(e.date), e.pkr));
+  return `<div class="card">${q && rows.length ? `<div class="muted" style="font-size:12.5px;margin-bottom:8px;">${rows.length} of ${all.length} expenses · ${lgPkr(rows.reduce((s, e) => s + e.pkr, 0))}</div>` : ''}
+    ${rows.length ? `<div class="scrollx"><table class="to-cards"><thead><tr><th>Date</th><th>Category</th><th>Taken from</th><th>Note</th><th>Amount</th><th></th></tr></thead><tbody>
       ${rows.map(e => `<tr><td data-label="Date">${lgDate(e.date)}</td><td data-label="Category">${escapeHtml(e.category)}</td><td data-label="Taken from">${LG_POOLS[e.pool]}</td>
         <td data-label="Note" class="muted">${escapeHtml(e.note)}</td><td data-label="Amount"><b>${lgPkr(e.pkr)}</b></td>
         <td data-label=""><button class="btn btn-outline btn-sm" onclick="lgOpenExpense('${e.id}')">Edit</button></td></tr>`).join('')}
-      </tbody></table></div>` : `<div class="empty">No expenses yet.</div>`}</div>`;
+      </tbody></table></div>` : q ? lgNoHits() : `<div class="empty">No expenses yet.</div>`}</div>`;
 }
 function lgOpenExpense(id){
   const e = id ? lg.data.expenses.find(x => x.id === id) : { date: lgToday(), pkr: '', pool: 'community', category: LG_EXPENSE_CATEGORIES[0], note: '' };
