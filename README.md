@@ -38,12 +38,11 @@ bitbase-server/
 
   (That 15-point cutoff is a constant, `ORANGE_BAND`, near the top of
   `public/app.js` if you want it tighter or looser.)
-- Whoever tops the **weekly leaderboard** (most Gold days, then Silver, then
-  Bronze) is eligible for a **Premium award**, given manually by an admin from
-  the Leaderboard page. A winner sits out the next 3 community weeks (won in
-  Week 1 -> eligible again from Week 5); they keep their leaderboard rank, and
-  the award form pre-selects the top *eligible* member. An admin can still
-  explicitly override the cooldown if needed.
+- **Premium is monthly**: whoever tops the month's medal table on the
+  Leaderboard (most Gold days, then Silver, then Bronze) is picked for the
+  **Premium award**, given by an admin ("Award Monthly Premium"). There's no
+  cooldown. The award form and the "last Premium winner" spots show members by
+  **@username** (X handle, else portal username), not real names.
 - **Weekly activity** is a member's average daily repost % over the current
   community week (days since they joined; a day with no report counts as 0%),
   shown against their assigned target. If it's **under 50%** once at least 3

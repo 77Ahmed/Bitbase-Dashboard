@@ -316,24 +316,34 @@ function submit(w, fieldId){ w.document.getElementById(fieldId).closest('form').
   });
 
   // ---------- 16. Premium payouts (no cooldown) ----------
-  await tryAsync('admin awards weekly Premium to tanvir', async () => {
+  await tryAsync('admin awards monthly Premium to tanvir; the form and the winner show @usernames, not names', async () => {
     await w.logout(); await wait(300);
     w.document.getElementById('loginUsername').value = 'admin';
     w.document.getElementById('loginPassword').value = 'admin123456';
     submit(w, 'loginUsername');
-    await wait(400);
+    await waitFor(() => w.currentUser && w.currentUser() && w.currentUser().role === 'admin');
     w.goto('leaderboard'); await wait(50);
+    if(!html(w).includes('Award Monthly Premium') || html(w).includes('Weekly Premium')) throw new Error('the Leaderboard button should say Award Monthly Premium');
     w.openAwardPremiumModal(); await wait(50);
+    const modal = w.document.getElementById('modalRoot').innerHTML;
+    if(!modal.includes('Award Monthly Premium') || !modal.includes('Month ')) throw new Error('the award form should be monthly');
     const tanvirId = w.getUserByUsername('tanvir').id;
+    const optText = id => Array.from(w.document.getElementById('pyMember').options).find(o => o.value === id).textContent;
+    if(!optText(tanvirId).startsWith('@tanvir') || !optText(w.getUserByUsername('lisa').id).startsWith('@lisanovak')) throw new Error('Premium should list @usernames: ' + optText(tanvirId));
+    if(w.document.getElementById('pyMember').textContent.includes('Tanvir Shah')) throw new Error('Premium should not show real names');
+    w.relabelPayoutMembers('bonus');
+    if(!optText(tanvirId).startsWith('Tanvir Shah')) throw new Error('other payout types list names');
+    w.relabelPayoutMembers('premium');
     w.document.getElementById('pyMember').value = tanvirId;
     w.document.getElementById('pyAmount').value = '25';
     w.document.getElementById('pyMonetized').checked = true;
-    w.document.getElementById('pyNote').value = 'Week 1 winner';
+    w.document.getElementById('pyNote').value = 'Month 1 winner';
     submit(w, 'pyMember');
     await wait(400);
     await w.fetchPayouts();
     if(!w.state.payouts.lastPremiumWinner || w.state.payouts.lastPremiumWinner.userId !== tanvirId) throw new Error('lastPremiumWinner not set correctly: ' + JSON.stringify(w.state.payouts.lastPremiumWinner));
     if(w.state.payouts.communityTotal < 25) throw new Error('communityTotal should include the $25 award');
+    if(w.premiumWinnerName(w.state.payouts.lastPremiumWinner) !== '@tanvir') throw new Error('the last winner should show as @tanvir, got ' + w.premiumWinnerName(w.state.payouts.lastPremiumWinner));
   });
 
   await tryAsync('no Premium cooldown: the same member can win Premium again right away', async () => {
