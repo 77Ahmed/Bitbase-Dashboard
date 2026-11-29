@@ -220,6 +220,10 @@ tr:hover td{background:var(--sky-pale);}
 .badge.silver{background:var(--silver-bg);color:var(--silver);}
 .badge.bronze{background:var(--bronze-bg);color:var(--bronze);}
 .badge.role{background:var(--sky-pale);color:var(--sky-deep);text-transform:capitalize;}
+.badge.monetized-only{background:var(--success-bg);color:var(--success);}
+/* "All members | Monetized" switch on Daily + Monthly Reports (admin) */
+.seg-toggle{display:inline-flex;gap:6px;flex-wrap:wrap;}
+@media (max-width:600px){ .seg-toggle{flex:1 1 100%;} .seg-toggle .btn{flex:1 1 0;} }
 .medal{font-size:15px;}
 
 /* ---------- Progress ---------- */

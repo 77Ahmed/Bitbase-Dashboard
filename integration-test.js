@@ -831,8 +831,8 @@ function submit(w, fieldId){ w.document.getElementById(fieldId).closest('form').
     w.goto('dashboard'); await wait(50);
     if(!html(w).includes('under half their target') || !html(w).includes('Low Guy') || !html(w).includes('(under 30%)')) throw new Error('admin dashboard should list Low Guy as at risk, under 30%');
     if(html(w).includes('Low Target ·')) throw new Error('admin dashboard should not list Low Target');
-    w.goto('weekly'); await wait(50);
-    if(!html(w).includes('under 30%</span>')) throw new Error('Weekly Reports should flag Low Guy under 30%');
+    w.goto('monthly'); await wait(50); // admins have Monthly Reports instead of Weekly; it still flags them
+    if(!html(w).includes('under 30%</span>')) throw new Error('Monthly Reports should flag Low Guy under 30%');
     const pw = w.getUserByUsername('perfectweek').id;
     if(w.lowActivityWarning(pw)) throw new Error('perfectweek (75% every day) should not be warned');
 
@@ -866,9 +866,9 @@ function submit(w, fieldId){ w.document.getElementById(fieldId).closest('form').
     const lb = w.weeklyLeaderboard(w.allMembers().filter(m=>m.status==='active').map(m=>m.id), last);
     if(lb.reduce((s,r)=>s+r.goldDays,0) > 7) throw new Error('a 7-day week cannot have more than 7 gold days');
 
-    w.goto('weekly', { weekBack: 1 }); await wait(50);
-    if(!html(w).includes('Week 1 ')) throw new Error('Weekly Reports should show Week 1 when picked');
-    if(!html(w).includes('(this week)')) throw new Error('week picker should list this week');
+    // Admins see Monthly Reports (with this month in its picker); a member page still opens a past week.
+    w.goto('monthly'); await wait(50);
+    if(!html(w).includes('Monthly Reports') || !html(w).includes('(this month)')) throw new Error('Monthly Reports should list this month');
     w.goto('memberDetail', { userId: pw.id, weekBack: 1 }); await wait(50);
     if(!html(w).includes('7-Day Breakdown — Week 1')) throw new Error('member detail should show the Week 1 breakdown');
     w.goto('weekly', { weekBack: 99 }); await wait(50);
@@ -1080,6 +1080,28 @@ function submit(w, fieldId){ w.document.getElementById(fieldId).closest('form').
     await w.apiSend('POST', '/ledger/moves', { type: 'send', from: 'gateway', to: 'outside', recipient: w.eval('LG_CLEAR_TO'), pkr: w.lgBalances().gateway, date: w.dateStr(0) });
     w.lg.data = await w.apiGet('/ledger');
     if(w.lgBalances().gateway !== 0 || !w.lgEntries().some(e => e.kind === 'clear')) throw new Error('clear should empty the Payment Gateway');
+  });
+
+  await tryAsync('Admin reports: Monthly Reports replaces Weekly in the menu; "Monetized" shows only monetized members (Daily, Monthly, CSV)', async () => {
+    const nav = w.navFor('admin').map(n => n.v);
+    if(!nav.includes('monthly') || nav.includes('weekly')) throw new Error('admin menu should have Monthly Reports, not Weekly: ' + nav.join(','));
+    if(!w.navFor('moderator').map(n => n.v).includes('weekly')) throw new Error('moderators keep Weekly Reports');
+    await w.fetchState();
+    // perfectweek reports every day and isn't monetized; lisa was ticked monetized above.
+    const fresh = w.getUserByUsername('perfectweek'), lisa = w.getUserByUsername('lisa');
+    if(fresh.monetized || !lisa.monetized) throw new Error('test setup: perfectweek not monetized, lisa monetized');
+    w.setMonetizedOnly(false); w.goto('daily'); await wait(50);
+    if(!html(w).includes(fresh.displayName)) throw new Error('"All members" should list perfectweek');
+    w.setMonetizedOnly(true); await wait(50);
+    if(html(w).includes(fresh.displayName) || !html(w).includes(lisa.displayName) || !html(w).includes('Monetized only')) throw new Error('"Monetized" should hide perfectweek and keep lisa');
+    const csvNames = w.dailyReportCsvRows(w.dateStr(0)).slice(1).map(r => r[3]);
+    if(csvNames.includes(fresh.displayName) || !csvNames.includes(lisa.displayName)) throw new Error('CSV should match the filter: ' + csvNames.join(','));
+    w.goto('monthly'); await wait(50);
+    if(!html(w).includes('Monthly Reports') || html(w).includes(fresh.displayName) || !html(w).includes(lisa.displayName)) throw new Error('Monthly Reports should keep the Monetized filter');
+    w.setMonetizedOnly(false); await wait(50);
+    if(!html(w).includes(fresh.displayName)) throw new Error('Monthly "All members" should list perfectweek');
+    w.goto('memberDetail', { userId: lisa.id, period: 'month', monthBack: 0 }); await wait(50);
+    if(!html(w).includes('Monthly Activity') || !html(w).includes('Daily Breakdown')) throw new Error('member page from Monthly Reports should show the month');
   });
 
   await tryAsync('Ledger: the password hash never reaches the browser (data or backup)', async () => {
