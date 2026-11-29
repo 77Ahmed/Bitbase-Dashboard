@@ -49,6 +49,13 @@ bitbase-server/
   shown against their assigned target. If it's **under 50%** once at least 3
   days are counted, they see a warning that they'll be removed if it stays
   below 50%; admins and moderators see a flag on them.
+- **Monthly Reports** (admin menu, in place of Weekly Reports): each member's
+  average daily repost over a community month (the Leaderboard's months, this
+  one plus the previous 3) vs their target; "View" opens that month day by day.
+  Moderators and members keep their weekly pages.
+- **Monetized filter** (admin, Daily + Monthly Reports): "All members" or
+  "Monetized" lists only monetized members (ranked among themselves, and the
+  Daily CSV download matches). The choice is remembered in that browser.
 - **Payouts** (amount, monetized or non-monetary, a note) are tracked in
   `payouts.csv`. The dashboard shows the community's total payout, your own
   total and recent payouts, and the last Premium winner; each member's

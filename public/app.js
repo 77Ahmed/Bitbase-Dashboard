@@ -86,6 +86,28 @@ function statusDot(status){
   if(!status) return '';
   return `<span class="status-dot ${status}" title="${status==='green'?'On target':status==='orange'?'Below target':'Well below target'}"></span>`;
 }
+/* Admin "Monetized" filter for the repost reports (Daily + Monthly): when it's on, only
+   monetized members are listed (and ranked among themselves). Remembered in this browser. */
+const MONETIZED_ONLY_KEY = 'bb_reports_monetized_only';
+function monetizedOnly(){
+  const u = currentUser();
+  if(!u || u.role !== 'admin') return false;
+  if(state.ui.monetizedOnly === undefined){ try{ state.ui.monetizedOnly = localStorage.getItem(MONETIZED_ONLY_KEY) === '1'; }catch(e){ state.ui.monetizedOnly = false; } }
+  return !!state.ui.monetizedOnly;
+}
+function setMonetizedOnly(on){
+  state.ui.monetizedOnly = !!on;
+  try{ localStorage.setItem(MONETIZED_ONLY_KEY, on ? '1' : '0'); }catch(e){}
+  render();
+}
+function monetizedToggleHtml(){
+  const u = currentUser();
+  if(!u || u.role !== 'admin') return '';
+  const on = monetizedOnly();
+  return `<div class="seg-toggle" role="group" aria-label="Which members">
+    <button class="btn ${!on?'btn-primary':'btn-outline'} btn-sm" style="width:auto;" onclick="setMonetizedOnly(false)">All members</button>
+    <button class="btn ${on?'btn-primary':'btn-outline'} btn-sm" style="width:auto;" onclick="setMonetizedOnly(true)">💰 Monetized</button></div>`;
+}
 function monetizedBadge(isMonetized){
   if(!isMonetized) return '';
   return `<span class="monetized-dot" title="Monetized"></span>`;
@@ -520,7 +542,7 @@ function navFor(role){
     {v:'members', l:'Members', i:'\ud83d\udc65'},
     {v:'moderators', l:'Moderators', i:'\ud83d\udee1\ufe0f'},
     {v:'daily', l:'Daily Reports', i:'\ud83d\udcc5'},
-    {v:'weekly', l:'Weekly Reports', i:'\ud83d\udcc8'},
+    {v:'monthly', l:'Monthly Reports', i:'\ud83d\udcc8'},
     {v:'imports', l:'Imports (CSV)', i:'\u2b06\ufe0f'},
     {v:'leaderboard', l:'Leaderboard', i:'\ud83c\udfc6'},
     {v:'directory', l:'All Members', i:'\ud83c\udf10'},
@@ -750,6 +772,7 @@ function renderView(view, u){
       case 'moderators': return renderModeratorsList(u);
       case 'daily': return renderDailyReports(u);
       case 'weekly': return u.role==='member' ? renderMemberWeekly(u) : renderWeeklyReports(u);
+      case 'monthly': return u.role==='admin' ? renderMonthlyReports(u) : renderView('weekly', u);
       case 'imports': return renderImports(u);
       case 'leaderboard': return renderLeaderboard(u);
       case 'directory': return renderDirectory(u);
@@ -1447,7 +1470,9 @@ async function confirmReassignAndDeactivate(modId){
 /* ===================== Part 7: Daily reports ===================== */
 
 function renderDailyReports(u){
-  const viewIds = allMembers().filter(m=>m.status==='active').map(m=>m.id); // everyone sees everyone's daily reports
+  const mon = monetizedOnly();
+  // Everyone sees everyone's daily reports; an admin can narrow it to monetized members.
+  const viewIds = allMembers().filter(m=>m.status==='active' && (!mon || m.monetized)).map(m=>m.id);
   const date = state.ui.params.dailyDate || dateStr(0);
   const canEdit = canSetActivity();
   const ranking = dailyRanking(date, viewIds);
@@ -1460,13 +1485,14 @@ function renderDailyReports(u){
     <div class="page-head">
       <div><h1>Daily Reports</h1><div class="sub">One record per member per day \u2014 the source of truth \u2014 visible to the whole community</div></div>
       <div class="toolbar">
+        ${monetizedToggleHtml()}
         <input type="date" class="select-sm" value="${date}" max="${dateStr(0)}" onchange="state.ui.params.dailyDate=this.value; render();" />
         <button class="btn btn-outline" style="width:auto;" onclick="downloadDailyReportCsv('${date}')">⬇ Download CSV</button>
         ${canEdit?`<button class="btn btn-primary" style="width:auto;" onclick="openAddDailyModal('${date}')">+ Add Individual Report</button>`:''}
       </div>
     </div>
     <div class="card">
-      <div class="card-head"><h3>${fmtDate(date)}</h3><span class="badge role">Community total: ${communityTotal} posts</span></div>
+      <div class="card-head"><h3>${fmtDate(date)}</h3><div class="toolbar">${mon?`<span class="badge monetized-only" title="Only monetized members, ranked among themselves">💰 Monetized only · ${viewIds.length} member${viewIds.length===1?'':'s'}</span>`:''}<span class="badge role">Community total: ${communityTotal} posts</span></div></div>
       <div class="scrollx"><table class="to-cards lb-table daily-table"><thead><tr><th>Rank</th><th>Member</th><th>Today's Repost</th><th>Member's Posts</th><th>Total Posts</th>${ENGAGEMENT_TH}<th></th></tr></thead><tbody>
       ${ranking.map(r=>{
         const rec = r.record;
@@ -1500,7 +1526,8 @@ function renderDailyReports(u){
 
 // The Daily Reports table for one date as CSV rows: ranked members first, then members who didn't report.
 function dailyReportCsvRows(date){
-  const viewIds = allMembers().filter(m=>m.status==='active').map(m=>m.id);
+  const mon = monetizedOnly(); // the download matches what the page shows
+  const viewIds = allMembers().filter(m=>m.status==='active' && (!mon || m.monetized)).map(m=>m.id);
   const ranking = dailyRanking(date, viewIds);
   const rankedIds = new Set(ranking.map(r=>r.userId));
   const missing = viewIds.map(getUser).filter(m=>{ if(!m || rankedIds.has(m.id)) return false; const s = memberStartDate(m.id); return !s || s <= date; });
@@ -1833,6 +1860,51 @@ function renderWeeklyReports(u){
   `;
 }
 
+/* ===================== Part 9b: Monthly reports (admin) =====================
+   Like the weekly report, over a community month (Leaderboard months): each member's
+   average daily repost that month vs their target; only days since they joined count. */
+function renderMonthlyReports(u){
+  const mon = monetizedOnly();
+  const month = selectedMonth();
+  const todayIso = dateStr(0);
+  const rows = allMembers().filter(m => !mon || m.monetized).map(m => {
+    const ms = weeklyStats(m.id, month); // works for any period that has dates
+    const todayRec = getRecord(m.id, todayIso);
+    return { m, ms, todayPct: todayRec ? effectivePercentage(todayRec) : null };
+  });
+  rows.sort((a,b)=> b.ms.weeklyPct - a.ms.weeklyPct || nameFor(a.m).localeCompare(nameFor(b.m)));
+  const counted = rows.filter(r => r.ms.totalDays);
+  const avg = counted.length ? Math.round(counted.reduce((s,r)=>s+r.ms.weeklyPct,0)/counted.length*10)/10 : 0;
+  const onTarget = counted.filter(r => r.ms.weeklyPct >= r.m.assignedPercentage).length;
+  return `
+    <div class="page-head">
+      <div><h1>Monthly Reports</h1><div class="sub">${monthLabel(month)} · each member's average daily repost that month vs their assigned target — only days since they joined count</div></div>
+      <div class="toolbar">${monetizedToggleHtml()}${monthPickerHtml()}</div>
+    </div>
+    <div class="grid-stats">
+      <div class="stat-card"><div class="label">${mon?'Monetized members':'Members'}</div><div class="value">${rows.length}</div></div>
+      <div class="stat-card"><div class="label">Average repost</div><div class="value blue">${fmtPct(avg)}</div><div class="muted" style="font-size:12px;">${month.back===0?'this month so far':'that month'}</div></div>
+      <div class="stat-card"><div class="label">On target</div><div class="value">${onTarget}/${counted.length}</div><div class="muted" style="font-size:12px;">monthly average ≥ their target</div></div>
+      <div class="stat-card"><div class="label">Days counted</div><div class="value">${month.dates.length}<span class="muted" style="font-size:14px;font-weight:600;"> of ${Math.round((isoToUtcMs(month.end) - isoToUtcMs(month.start)) / 86400000) + 1}</span></div><div class="muted" style="font-size:12px;">${fmtDateShort(month.start)} – ${fmtDateShort(month.end)}</div></div>
+    </div>
+    <div class="card">
+      <div class="scrollx"><table class="to-cards"><thead><tr><th>Member</th><th>Today</th><th>Monthly</th><th>Days reported</th><th></th></tr></thead><tbody>
+      ${rows.map(r=>{
+        const st = activityStatus(r.todayPct, r.m.assignedPercentage);
+        return `<tr>
+        <td data-label="Member"><div class="cell-user"${memberLinkAttrs(r.m.id)}>${statusDot(st)}<div class="mini-avatar">${initials(nameFor(r.m))}</div>${escapeHtml(nameFor(r.m))}${monetizedBadge(r.m.monetized)}${r.m.status!=='active'?' <span class="badge inactive" style="margin-left:6px;">inactive</span>':''}${month.back===0?lowActivityFlagHtml(r.m.id):''}</div></td>
+        <td data-label="Today">${pctVsAssignedHtml(r.todayPct, r.m.assignedPercentage)}</td>
+        <td data-label="Monthly">${coloredBarHtml(r.ms.weeklyPct, r.m.assignedPercentage)} ${pctVsAssignedHtml(r.ms.weeklyPct, r.m.assignedPercentage)}</td>
+        <td data-label="Days reported">${r.ms.daysReported}/${r.ms.totalDays}</td>
+        <td data-label=""><button class="btn btn-outline btn-sm" onclick="goto('memberDetail',{userId:'${r.m.id}',period:'month',monthBack:${month.back}})">View →</button></td>
+      </tr>`;
+      }).join('')}
+      ${!rows.length?`<tr><td colspan="5"><div class="empty">${mon?'No monetized members yet. Tick "Monetized" on a member in Members.':'No members yet.'}</div></td></tr>`:''}
+      </tbody></table></div>
+    </div>
+  `;
+}
+
 function renderMemberDetail(u, memberId){
   if(!canViewMemberDetail(memberId)){
     return `<div class="empty"><div class="big">🔒</div>You can only view your own weekly report and payouts.<br><button class="btn btn-outline btn-sm" style="margin-top:12px;" onclick="goto('weekly')">Go to my weekly activity</button></div>`;
@@ -1841,8 +1913,11 @@ function renderMemberDetail(u, memberId){
   if(!m || m.role !== 'member'){
     return `<div class="empty"><div class="big">\ud83d\udd12</div>That member could not be found.<br><button class="btn btn-outline btn-sm" style="margin-top:12px;" onclick="goBack()">\u2190 Back</button></div>`;
   }
-  const week = selectedWeek();
+  // Opened from Monthly Reports (admin): the picked community month instead of a week.
+  const byMonth = state.ui.params.period === 'month' && u.role === 'admin';
+  const week = byMonth ? selectedMonth() : selectedWeek();
   const ws = weeklyStats(memberId, week);
+  const periodWord = byMonth ? 'month' : 'week';
   const mod = m.moderatorId ? getUser(m.moderatorId) : null;
   const memberPayouts = state.payouts.scoped.filter(p=>p.userId===memberId).slice(0,8);
   const memberPayoutTotal = memberPayouts.reduce((s,p)=>s+(p.amount||0),0);
@@ -1856,15 +1931,15 @@ function renderMemberDetail(u, memberId){
       </div>
     </div>
     ${week.back===0?lowActivityBannerHtml(memberId, u.id === memberId):''}
-    <div class="toolbar" style="margin-bottom:12px;">${weekPickerHtml()}</div>
+    <div class="toolbar" style="margin-bottom:12px;">${byMonth ? monthPickerHtml() : weekPickerHtml()}</div>
     <div class="grid-stats">
-      <div class="stat-card"><div class="label">Weekly Activity</div><div style="margin-top:6px;">${coloredBarHtml(ws.weeklyPct, m.assignedPercentage, '100%')}</div><div class="value blue" style="margin-top:8px;">${pctVsAssignedHtml(ws.weeklyPct, m.assignedPercentage)}</div><div class="muted" style="font-size:12px;">average repost ${week.back===0?'this week':'that week'}</div></div>
+      <div class="stat-card"><div class="label">${byMonth?'Monthly':'Weekly'} Activity</div><div style="margin-top:6px;">${coloredBarHtml(ws.weeklyPct, m.assignedPercentage, '100%')}</div><div class="value blue" style="margin-top:8px;">${pctVsAssignedHtml(ws.weeklyPct, m.assignedPercentage)}</div><div class="muted" style="font-size:12px;">average repost ${week.back===0?'this '+periodWord:'that '+periodWord}</div></div>
       <div class="stat-card"><div class="label">Days Reported</div><div class="value">${ws.daysReported}/${ws.totalDays}</div></div>
     </div>
     <div class="card">
-      <h3>7-Day Breakdown — ${weekLabel(week)}</h3>
+      <h3>${byMonth ? `Daily Breakdown — ${monthLabel(week)} <span class="muted" style="font-weight:500;font-size:13px;">(newest first)</span>` : `7-Day Breakdown — ${weekLabel(week)}`}</h3>
       <div class="scrollx"><table class="to-cards breakdown-table"><thead><tr><th>Date</th><th>Repost</th><th>Member's Posts</th><th>Total Posts</th>${ENGAGEMENT_TH}</tr></thead><tbody>
-      ${ws.breakdown.map(b=>{
+      ${(byMonth ? ws.breakdown.slice().reverse() : ws.breakdown).map(b=>{
         const pct = b.record ? effectivePercentage(b.record) : null;
         const st = b.record ? activityStatus(pct, m.assignedPercentage) : null;
         return `<tr><td data-label="Date">${fmtDate(b.date)}</td>
