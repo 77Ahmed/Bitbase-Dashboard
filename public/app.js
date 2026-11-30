@@ -54,9 +54,10 @@ function nameFor(user){
   if(!viewer || viewer.role !== 'member') return user.displayName;
   return '@' + normalizeUsername(user.xUsername || user.username);
 }
+// Premium winners are shown by @username (their X handle, else portal username), never by real name.
 function premiumWinnerName(w){
   const u = getUser(w.userId) || (state.directory || []).find(d => d.id === w.userId);
-  return u ? nameFor(u) : w.displayName;
+  return u && (u.xUsername || u.username) ? '@' + normalizeUsername(u.xUsername || u.username) : (w.displayName || '');
 }
 function normalizeUsername(u){
   return (u||'').trim().toLowerCase().replace(/^@/, '');
@@ -888,7 +889,7 @@ function renderRoleDashboard(u){
         <div class="label">Last Premium Winner</div>
         ${py.lastPremiumWinner ? `<div class="value" style="font-size:16px;margin-top:6px;"${memberLinkAttrs(py.lastPremiumWinner.userId)}>\ud83c\udf1f ${escapeHtml(premiumWinnerName(py.lastPremiumWinner))}</div><div class="muted" style="font-size:11.5px;">${fmtDate(py.lastPremiumWinner.date)}</div>` : `<div class="muted" style="margin-top:8px;">None yet</div>`}
       </div>
-      ${isAdmin?`<div class="stat-card" style="display:flex;align-items:center;justify-content:center;"><button class="btn btn-primary" style="width:auto;" onclick="goto('leaderboard')">\ud83c\udf1f Award Weekly Premium</button></div>`:''}
+      ${isAdmin?`<div class="stat-card" style="display:flex;align-items:center;justify-content:center;"><button class="btn btn-primary" style="width:auto;" onclick="goto('leaderboard')">\ud83c\udf1f Award Monthly Premium</button></div>`:''}
     </div>
 
     ${missingToday.length ? `<div class="card" style="border-color:var(--danger);">
@@ -2003,7 +2004,7 @@ function renderLeaderboard(u){
         <button class="btn ${mode==='daily'?'btn-primary':'btn-outline'} btn-sm" style="width:auto;" onclick="state.ui.params.lbMode='daily'; render();">Today</button>
         <button class="btn ${mode==='monthly'?'btn-primary':'btn-outline'} btn-sm" style="width:auto;" onclick="state.ui.params.lbMode='monthly'; state.ui.params.monthBack=0; render();">This Month</button>
         ${mode==='monthly'?monthPickerHtml():''}
-        ${isAdmin?`<button class="btn btn-primary btn-sm" style="width:auto;" onclick="openAwardPremiumModal()">🌟 Award Weekly Premium</button>`:''}
+        ${isAdmin?`<button class="btn btn-primary btn-sm" style="width:auto;" onclick="openAwardPremiumModal()">🌟 Award Monthly Premium</button>`:''}
       </div>
     </div>
 
@@ -2072,27 +2073,33 @@ function openPayoutModal(opts){
   let presetUserId = opts.presetUserId || (editing ? editing.userId : null);
   let presetType = opts.presetType || (editing ? editing.type : 'bonus');
   let winnerNote = '';
-  if(presetType==='premium' && !editing){
-    // No cooldown: pre-select this week's #1, whoever it is (as long as they've won a medal).
-    const top = weeklyLeaderboard(members.map(m=>m.id))[0];
+  const isPremium = presetType === 'premium';
+  const thisMonth = communityMonth(0);
+  if(isPremium && !editing){
+    // Premium is monthly, no cooldown: pre-select this month's #1 on the medal table (if they've won a medal).
+    const top = weeklyLeaderboard(members.map(m=>m.id), thisMonth)[0];
     if(top && !presetUserId && (top.goldDays || top.silverDays || top.bronzeDays)){
       presetUserId = top.userId;
-      winnerNote = ' \u2014 this week\u2019s #1';
+      winnerNote = ' (#1)'; // short so it fits the box; the line above the form says it's this month's #1
     }
   }
+  // Premium lists members by @username, other payouts by name (switches if the Type is changed).
+  if(isPremium) members.sort((a,b)=> payoutMemberLabel(a,'premium').localeCompare(payoutMemberLabel(b,'premium')));
   openModal(`
     <div class="modal">
-      <h2>${editing?'Edit Payout':'Add Payout'}</h2>
+      <h2>${editing?'Edit Payout':(isPremium?'\ud83c\udf1f Award Monthly Premium':'Add Payout')}</h2>
+      ${isPremium && !editing ? `<div class="muted" style="font-size:12.5px;margin:-4px 0 12px;">${escapeHtml(monthLabel(thisMonth))} \u00b7 the month's #1 on the Leaderboard is picked for you.</div>` : ''}
       <form onsubmit="return submitPayout(event${editing?`,'${editing.id}'`:''})">
         <div class="field-row">
           <div class="field"><label>Type</label>
-            <select id="pyType">
+            <select id="pyType" onchange="relabelPayoutMembers(this.value)">
               ${Object.keys(PAYOUT_TYPES).map(k=>`<option value="${k}" ${presetType===k?'selected':''}>${PAYOUT_TYPES[k]}</option>`).join('')}
             </select>
           </div>
           <div class="field"><label>Member</label>
             <select id="pyMember" ${editing?'disabled':''}>
-              ${members.map(m=>`<option value="${m.id}" ${presetUserId===m.id?'selected':''}>${escapeHtml(m.displayName)}${presetUserId===m.id?winnerNote:''}</option>`).join('')}
+              ${members.map(m=>{ const note = presetUserId===m.id ? winnerNote : '';
+                return `<option value="${m.id}" data-name="${escapeHtml(payoutMemberLabel(m,'other'))}" data-user="${escapeHtml(payoutMemberLabel(m,'premium'))}" data-note="${escapeHtml(note)}" ${presetUserId===m.id?'selected':''}>${escapeHtml(payoutMemberLabel(m, presetType))}${note}</option>`; }).join('')}
             </select>
           </div>
         </div>
@@ -2101,7 +2108,7 @@ function openPayoutModal(opts){
           <div class="field"><label>Date</label><input id="pyDate" type="date" value="${editing?editing.date:calendarToday()}" max="${calendarToday()}" /></div>
         </div>
         <div class="check-row"><input type="checkbox" id="pyMonetized" ${editing?(editing.monetized?'checked':''):''} /> This is a real monetary payout (uncheck for a non-monetary badge/record)</div>
-        <div class="field"><label>Note (optional)</label><input id="pyNote" placeholder="e.g. Week of Sep 22 winner" value="${editing?escapeHtml(editing.note||''):''}" /></div>
+        <div class="field"><label>Note (optional)</label><input id="pyNote" placeholder="e.g. Month ${thisMonth.number} winner" value="${editing?escapeHtml(editing.note||''):''}" /></div>
         <div class="modal-actions">
           <button type="button" class="btn btn-outline" onclick="closeModal()">Cancel</button>
           <button type="submit" class="btn btn-primary" style="width:auto;">${editing?'Save changes':'Add Payout'}</button>
@@ -2137,6 +2144,12 @@ async function submitPayout(e, payoutId){
 }
 
 function openAwardPremiumModal(){ openPayoutModal({ presetType:'premium' }); }
+function payoutMemberLabel(m, type){ return type === 'premium' ? '@' + normalizeUsername(m.xUsername || m.username) : m.displayName; }
+function relabelPayoutMembers(type){
+  const sel = document.getElementById('pyMember');
+  if(!sel) return;
+  Array.from(sel.options).forEach(o => { o.textContent = (type === 'premium' ? o.dataset.user : o.dataset.name) + (o.dataset.note || ''); });
+}
 
 function payoutTypeLabel(type){
   if(type === 'community') return '🏦 Community Fund';
@@ -2207,7 +2220,7 @@ function renderPayoutsPage(u){
     <div class="page-head">
       <div><h1>\ud83d\udcb0 Payouts</h1><div class="sub">Community total, per-member history, and awards \u2014 everything here is admin-managed</div></div>
       <div class="toolbar">
-        <button class="btn btn-outline btn-sm" style="width:auto;" onclick="openAwardPremiumModal()">\ud83c\udf1f Award Weekly Premium</button>
+        <button class="btn btn-outline btn-sm" style="width:auto;" onclick="openAwardPremiumModal()">\ud83c\udf1f Award Monthly Premium</button>
         <button class="btn btn-outline btn-sm" style="width:auto;" onclick="openFundModal()">+ Add Funds</button>
         <button class="btn btn-primary btn-sm" style="width:auto;" onclick="openPayoutModal()">+ Add Payout</button>
       </div>
@@ -2265,7 +2278,7 @@ function renderSettings(u){
         <div class="field"><label>Community name</label><input id="setName" value="${escapeHtml(s.communityName)}" /></div>
         <div class="field"><label>Timezone</label><input id="setTz" value="${escapeHtml(s.timezone)}" /></div>
         <div class="field"><label>Community start date</label><input id="setStart" type="date" max="${dateStr(0)}" value="${communityStartDate()||dateStr(0)}" />
-          <div class="muted" style="font-size:11.5px;margin-top:4px;">Weeks run in 7-day blocks from this day (now: ${weekLabel()}). Weekly reports, the leaderboard and Premium all use it.</div></div>
+          <div class="muted" style="font-size:11.5px;margin-top:4px;">Months count from this day (now: ${monthLabel()}), and weeks in 7-day blocks from it. Monthly Reports, the Leaderboard and the monthly Premium use the months.</div></div>
         <button class="btn btn-primary" type="submit" style="margin-top:6px;">Save settings</button>
       </form>
     </div>

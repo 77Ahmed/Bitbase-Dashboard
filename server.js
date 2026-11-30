@@ -634,8 +634,8 @@ app.post('/api/activity/import', requireAuth, (req, res) => {
 
 /* ===== Settings ===== */
 
-/* ===== Payouts (weekly Premium awards + any other recorded payout) =====
-   There is no Premium cooldown: a member can win Premium again in any week. */
+/* ===== Payouts (monthly Premium awards + any other recorded payout) =====
+   There is no Premium cooldown: a member can win Premium again in any month. */
 
 function payoutWithUser(p){
   if(p.type === 'community') return Object.assign({}, p, { displayName: 'Community fund', username: '' });
